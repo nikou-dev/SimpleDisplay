@@ -1,4 +1,5 @@
 """Everything that runs while this PC is a host, or has joined one. The window only shows it."""
+import time
 from collections import deque
 
 from PySide6.QtCore import QObject, QTimer, Signal
@@ -13,8 +14,9 @@ from modules.core.layout import arrange
 from modules.core.monitors import Camera, monitors
 from modules.core.pointer import Pointer
 from modules.core.secure import Identity
-from modules.core.win import cursor, is_locked
+from modules.core.win import cursor, is_button_down, is_locked
 
+IDLE = 3  # seconds until the pointer of a client hides again after somebody used its own mouse
 AGAIN = 3000  # milliseconds between tries to get back to the host
 FOREVER = ("bye", "code", "stranger", "version", "self")  # reasons not to try again
 
@@ -85,6 +87,7 @@ class Hosting(Session):
         self.waiting = False
         self.is_parked = False
         self.pointer = Pointer(self.id, self.windows, self.put_in_queue)
+        self.pointer.speeds = {pc: speed / 10 for pc, speed in options["speeds"].items()}
         self.wanted = None
         self.there = None
 
@@ -123,9 +126,16 @@ class Hosting(Session):
 
     own_changed = update
 
-    def move_screen(self, key, x, y):
+    def set_speed(self, pc, speed):
+        """In tenths."""
+        self.pointer.speeds[pc] = speed / 10
+        self.options["speeds"][pc] = speed
+        self.options.save()
+
+    def move_screens(self, moved):
+        """moved: {(PC, screen): (x, y)}"""
         for screen in self.screens:
-            place = (x, y) if screen.key == key else (screen.x, screen.y)
+            place = moved.get(screen.key, (screen.x, screen.y))
             self.options["places"].setdefault(screen.pc, {})[screen.id] = list(place)
         self.update()
 
@@ -218,6 +228,7 @@ class Hosting(Session):
 
 
 class Joining(Session):
+    parked = Signal(bool)  # whether the pointer of this PC has to be hidden, because it is on another one
     status = Signal(str)  # "joined", "trying", or the reason why it is not connected
 
     def __init__(self, options, parent=None, hands=None):
@@ -228,6 +239,10 @@ class Joining(Session):
         self.finder = Finder(self)
         self.finder.start()
         self.wanted = False
+        self.is_here = self.is_parked = False
+        self.last, self.used = None, 0  # where the pointer is, and when somebody moved it here
+        self.hide = QTimer(self, interval=50)
+        self.hide.timeout.connect(self.check_pointer)
         self.again = QTimer(self, interval=AGAIN, singleShot=True)
         self.again.timeout.connect(self.come_back)
 
@@ -238,7 +253,7 @@ class Joining(Session):
         self.client.picture.connect(self.picture)
         self.client.wanted.connect(self.want)
         self.client.clipboard.connect(self.board.put)
-        self.client.input.connect(self.hands.handle)
+        self.client.input.connect(self.take_input)
 
     @property
     def connected(self):
@@ -260,13 +275,47 @@ class Joining(Session):
         self.again.stop()
         self.client.stop()
 
+    def take_input(self, message):
+        if message["type"] == "enter":
+            self.is_here = True
+            self.park(False)
+        self.hands.handle(message)
+        if message["type"] in ("leave", "release"):
+            self.is_here, self.last, self.used = False, cursor(), 0
+            self.check_pointer()
+
+    def check_pointer(self):
+        """The pointer hides while it is on another PC. The own mouse of this PC brings it back for a moment."""
+        if self.is_here:
+            return
+        place, now = cursor(), time.monotonic()
+        if place != self.last or is_button_down():
+            self.last, self.used = place, now
+            self.park(False)
+        elif now - self.used > IDLE:
+            self.park(True)
+
+    def park(self, parked):
+        if parked != self.is_parked:
+            self.is_parked = parked
+            self.parked.emit(parked)
+
+    def show_for_click(self):
+        """Somebody clicks with the own mouse of this PC, where the pointer was hidden."""
+        self.used = time.monotonic()
+        self.park(False)
+
     def joined(self, host):
         self.options.save(host=dict(host))
         self.finder.stop()
+        self.is_here, self.last, self.used = False, cursor(), time.monotonic()
+        self.hide.start()
         self.tell_looking()
         self.status.emit("joined")
 
     def failed(self, reason):
+        self.hide.stop()
+        self.park(False)
         self.hands.close()
         self.want(False)
         self.names, self.screens = {}, []
@@ -310,6 +359,8 @@ class Joining(Session):
 
     def close(self):
         self.stop_trying()
+        self.hide.stop()
+        self.park(False)
         self.hands.close()
         self.finder.stop()
         super().close()

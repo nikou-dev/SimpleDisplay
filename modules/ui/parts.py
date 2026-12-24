@@ -1,8 +1,9 @@
 """How things look that are on more than one page."""
 from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QFontMetrics, QIcon, QPainter
-from PySide6.QtWidgets import QFrame, QLabel, QSizePolicy, QToolButton, QWidget
+from PySide6.QtWidgets import QFrame, QLabel, QSizePolicy, QSlider, QToolButton, QWidget
 
+from modules.core.options import SPEEDS
 from modules.ui.theme import ICONS
 
 ICON = ICONS.parent / "icon.ico"
@@ -28,6 +29,10 @@ QFrame#card QToolButton#text:hover { background: {pressed}; }
 QToolButton#main { background: {lit}; color: {lit text}; border-radius: 8px; padding: 10px 18px; font-weight: 600; }
 QToolButton#main:hover { background: {lit hover}; }
 QToolButton#main:disabled { background: {hover}; color: {dim}; }
+QSlider { height: 18px; }
+QSlider::groove:horizontal { height: 4px; border-radius: 2px; background: {pressed}; }
+QSlider::sub-page:horizontal { height: 4px; border-radius: 2px; background: {faint text}; }
+QSlider::handle:horizontal { width: 12px; margin: -4px 0; border-radius: 6px; background: {icon}; }
 QLineEdit { background: {field}; color: {icon}; border: 1px solid {card edge}; border-radius: 8px; padding: 8px 10px;
             font-size: 14px; }
 QLineEdit:focus { border-color: {accent}; }
@@ -88,6 +93,23 @@ class Short(QLabel):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self.setText(QFontMetrics(self.font()).elidedText(self.full, Qt.ElideRight, self.width()))
+
+
+class SpeedSlider(QSlider):
+    def __init__(self, speed, name):
+        super().__init__(Qt.Horizontal)
+        self.setRange(*SPEEDS)
+        self.setValue(speed)
+        self.setPageStep(1)
+        self.setFocusPolicy(Qt.TabFocus)
+        self.setAccessibleName(f"Pointer speed on {name}")
+        self.setToolTip(f"Pointer speed on {name}\nDouble-click for normal")
+
+    def mouseDoubleClickEvent(self, _):
+        self.setValue(10)
+
+    def wheelEvent(self, event):
+        event.ignore()  # scrolling the list must not change it
 
 
 class Spot(QWidget):

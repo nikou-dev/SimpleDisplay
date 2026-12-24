@@ -4,7 +4,7 @@ from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QScrollArea, QVBoxLayout
 
 from modules.core.discovery import addresses
 from modules.core.link import MOST_PCS
-from modules.ui.parts import Short, Spot, button, card, line, text
+from modules.ui.parts import Short, SpeedSlider, Spot, button, card, line, text
 from modules.ui.screenmap import ScreenMap
 from modules.ui.theme import icon, pc_color
 
@@ -13,11 +13,13 @@ class BoardPage(QWidget):
     renew = Signal()
     line_up = Signal()
     disconnect_pc = Signal(str)
+    speed = Signal(str, int)  # PC, tenths
 
-    def __init__(self, own_id, port=None, code=""):
+    def __init__(self, own_id, port=None, code="", speeds=None):
         """With a code it is the page of the host."""
         super().__init__()
         self.own_id, self.port, self.hosting = own_id, port, bool(code)
+        self.speeds = speeds or {}
         self.map = ScreenMap(self.hosting)
         side = card()
         side.setFixedWidth(258)
@@ -132,7 +134,25 @@ class BoardPage(QWidget):
             remove.setIcon(icon("disconnect"))
             remove.clicked.connect(lambda: self.disconnect_pc.emit(pc))
             layout.addWidget(remove)
+            words.addLayout(self.make_speed(pc, name))
         return row
+
+    def make_speed(self, pc, name):
+        slider = SpeedSlider(self.speeds.get(pc, 10), name)
+        value = text(f"{slider.value() / 10:.1f}×", "name")
+        value.setFixedWidth(30)
+        value.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+
+        def change(speed):
+            self.speeds[pc] = speed
+            value.setText(f"{speed / 10:.1f}×")
+            self.speed.emit(pc, speed)
+        slider.valueChanged.connect(change)
+        result = QHBoxLayout()
+        result.setSpacing(6)
+        result.addWidget(slider, 1)
+        result.addWidget(value)
+        return result
 
     def apply_theme(self):
         if self.hosting:

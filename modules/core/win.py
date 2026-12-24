@@ -49,6 +49,10 @@ def cursor():
     return point.x, point.y
 
 
+def is_button_down():
+    return any(user32.GetAsyncKeyState(button) & 0x8000 for button in (1, 2, 4))
+
+
 def is_locked():
     """Whether Windows shows the lock screen or an administrator prompt. No program gets input there."""
     handle = user32.OpenInputDesktop(0, False, 0x0100)

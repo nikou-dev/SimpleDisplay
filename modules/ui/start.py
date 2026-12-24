@@ -13,6 +13,7 @@ class Choice(QAbstractButton):
     def __init__(self, picture, title, words):
         super().__init__()
         self.picture = picture
+        self.tabbed = False  # reached with the Tab key
         self.setFixedSize(300, 210)
         self.setCursor(Qt.PointingHandCursor)
         self.setAccessibleName(title)
@@ -36,10 +37,18 @@ class Choice(QAbstractButton):
     def paintEvent(self, _):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
-        lit = self.underMouse() or self.hasFocus()
+        lit = self.underMouse() or self.tabbed
         painter.setPen(QPen(color("lit") if lit else color("card edge"), 1.6 if lit else 1))
         painter.setBrush(color("hover") if self.isDown() else color("card"))
         painter.drawRoundedRect(self.rect().adjusted(1, 1, -2, -2), 14, 14)
+
+    def focusInEvent(self, event):
+        self.tabbed = event.reason() in (Qt.TabFocusReason, Qt.BacktabFocusReason)
+        super().focusInEvent(event)
+
+    def focusOutEvent(self, event):
+        self.tabbed = False
+        super().focusOutEvent(event)
 
     def enterEvent(self, event):
         super().enterEvent(event)

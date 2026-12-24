@@ -102,6 +102,13 @@ class Hands:
         press, let_go, data = BUTTONS[name]
         self.hold(name, down, mouse(press, data=data), mouse(let_go, data=data))
 
+    def press_again(self, name):
+        """A click of this PC itself, that landed on the window that hides the pointer. It comes up by itself."""
+        if user32.GetSystemMetrics(SM_SWAPBUTTON):
+            name = {"left": "right", "right": "left"}.get(name, name)
+        press, _, data = BUTTONS[name]
+        self.send([mouse(press, data=data)])
+
     def wheel(self, message):
         amount = message.get("amount")
         if whole(amount, 0x7FFF):

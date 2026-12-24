@@ -99,55 +99,77 @@ def travel(screens, screen, x, y, only_pc=None):
 
 # Arranging the screens
 
-def snap(screen, others, reach):
-    """The screen with its edges on those of screens that are really close, and the lines to show for it."""
+def shifted(group, dx, dy):
+    return [screen.at(screen.x + dx, screen.y + dy) for screen in group]
+
+
+def snap(group, others, reach):
+    """The screens that move together, with an edge on that of a screen that is really close, and the lines to
+    show for it."""
+    pairs = [(screen, other) for screen in range(len(group)) for other in others]
+
     def best(options):
         close = [option for option in options if abs(option) <= reach]
         return min(close, key=abs) if close else None
 
-    def beside(first, last, other_first, other_last):
-        return first <= other_last + reach and other_first <= last + reach
+    def level(screen, other):
+        return screen.y <= other.bottom + reach and other.y <= screen.bottom + reach
+
+    def above(screen, other):
+        return screen.x <= other.right + reach and other.x <= screen.right + reach
+
+    def side_by_side(screen, other):
+        return screen.x in (other.right, other.x - screen.width) and level(screen, other)
+
+    def stacked(screen, other):
+        return screen.y in (other.bottom, other.y - screen.height) and above(screen, other)
 
     # First edge against edge, then in line with a screen that it touches after that.
-    shift_x = best([shift for other in others if beside(screen.y, screen.bottom, other.y, other.bottom)
-                    for shift in (other.right - screen.x, other.x - screen.right)])
-    shift_y = best([shift for other in others if beside(screen.x, screen.right, other.x, other.right)
-                    for shift in (other.bottom - screen.y, other.y - screen.bottom)])
-    moved = screen.at(screen.x + (shift_x or 0), screen.y + (shift_y or 0))
+    shift_x = best([shift for i, other in pairs if level(group[i], other)
+                    for shift in (other.right - group[i].x, other.x - group[i].right)])
+    shift_y = best([shift for i, other in pairs if above(group[i], other)
+                    for shift in (other.bottom - group[i].y, other.y - group[i].bottom)])
+    moved = shifted(group, shift_x or 0, shift_y or 0)
     if shift_y is None:
-        shift = best([shift for other in others if moved.x in (other.right, other.x - screen.width)
-                      for shift in (other.y - moved.y, other.bottom - moved.bottom)])
-        moved = moved.at(moved.x, moved.y + (shift or 0))
+        moved = shifted(moved, 0, best([shift for i, other in pairs if side_by_side(moved[i], other)
+                                        for shift in (other.y - moved[i].y, other.bottom - moved[i].bottom)]) or 0)
     if shift_x is None:
-        shift = best([shift for other in others if moved.y in (other.bottom, other.y - screen.height)
-                      for shift in (other.x - moved.x, other.right - moved.right)])
-        moved = moved.at(moved.x + (shift or 0), moved.y)
+        moved = shifted(moved, best([shift for i, other in pairs if stacked(moved[i], other)
+                                     for shift in (other.x - moved[i].x, other.right - moved[i].right)]) or 0, 0)
 
-    lines = []
-    for other in others:
-        top, bottom = min(moved.y, other.y), max(moved.bottom, other.bottom)
-        left, right = min(moved.x, other.x), max(moved.right, other.right)
-        touching = (moved.x in (other.right, other.x - moved.width) and beside(moved.y, moved.bottom, other.y, other.bottom)
-                    or moved.y in (other.bottom, other.y - moved.height)
-                    and beside(moved.x, moved.right, other.x, other.right))
-        if touching:
-            lines += [(x, top, x, bottom) for x in {moved.x, moved.right} & {other.x, other.right}]
-            lines += [(left, y, right, y) for y in {moved.y, moved.bottom} & {other.y, other.bottom}]
-    return moved, lines
+    lines = set()
+    for i, other in pairs:
+        screen = moved[i]
+        if side_by_side(screen, other) or stacked(screen, other):
+            top, bottom = min(screen.y, other.y), max(screen.bottom, other.bottom)
+            left, right = min(screen.x, other.x), max(screen.right, other.right)
+            lines |= {(x, top, x, bottom) for x in {screen.x, screen.right} & {other.x, other.right}}
+            lines |= {(left, y, right, y) for y in {screen.y, screen.bottom} & {other.y, other.bottom}}
+    return moved, sorted(lines)
 
 
-def settle(screen, others):
-    """The nearest place where it lies on no other screen."""
-    if not any(screen.overlaps(other) for other in others):
-        return screen
-    xs = {screen.x, *(x for other in others for x in (other.right, other.x - screen.width))}
-    ys = {screen.y, *(y for other in others for y in (other.bottom, other.y - screen.height))}
-    places = sorted(((x - screen.x) ** 2 + (y - screen.y) ** 2, x, y) for x in xs for y in ys)
-    for _, x, y in places:
-        moved = screen.at(x, y)
-        if not any(moved.overlaps(other) for other in others):
-            return moved
-    return screen
+def settle(group, others):
+    """The nearest place where none of these screens lies on another one. They stay together."""
+    def free(dx, dy):
+        return not any(screen.x + dx < other.right and other.x < screen.right + dx
+                       and screen.y + dy < other.bottom and other.y < screen.bottom + dy
+                       for screen in group for other in others)
+
+    if free(0, 0):
+        return list(group)
+    xs = {0, *(x for screen in group for other in others for x in (other.right - screen.x, other.x - screen.right))}
+    ys = {0, *(y for screen in group for other in others for y in (other.bottom - screen.y, other.y - screen.bottom))}
+    best, place = float("inf"), (0, 0)
+    for dx in sorted(xs, key=abs):
+        if dx * dx >= best:
+            break
+        for dy in sorted(ys, key=abs):
+            if dx * dx + dy * dy >= best:
+                break
+            if free(dx, dy):
+                best, place = dx * dx + dy * dy, (dx, dy)
+                break
+    return shifted(group, *place)
 
 
 def arrange(screens, places):
@@ -176,7 +198,7 @@ def arrange(screens, places):
             shift = 0, 0
         for screen in own:
             place = known.get(screen.id) or (screen.left + shift[0], screen.top + shift[1])
-            moved = settle(screen.at(*place), done)
+            moved = settle([screen.at(*place)], done)[0]
             if screen.id not in known:
                 known[screen.id] = [moved.x, moved.y]
             done.append(moved)

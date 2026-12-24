@@ -11,8 +11,9 @@ from PySide6.QtGui import QMouseEvent
 from PySide6.QtWidgets import QApplication
 
 from modules.tests.fakes import (HOME, HOST_SCREENS, check, finish, make_joining, pause, real_monitors, real_picture,
-                                 sent, shot, start_host, wait, wanted)
+                                 sent, session, shot, start_host, wait, wanted)
 from modules.core.options import Options
+from modules.ui.parts import SpeedSlider
 from modules.ui.theme import set_theme
 from modules.ui.window import Window
 
@@ -147,6 +148,64 @@ check("the place is saved", Options(HOME / "host")["places"][client_id]["D1"] ==
 window.board.tidy.click()
 check("lining up brings it back", next(s for s in host.screens if s.key == key).x == 4480)
 
+# Several screens at once
+
+
+def mouse(kind, point, buttons=Qt.LeftButton, keys=Qt.NoModifier):
+    kinds = {"press": QMouseEvent.Type.MouseButtonPress, "move": QMouseEvent.Type.MouseMove,
+             "release": QMouseEvent.Type.MouseButtonRelease}
+    QApplication.sendEvent(view, QMouseEvent(kinds[kind], point, view.mapToGlobal(point), Qt.LeftButton, buttons, keys))
+
+
+def middle(key):
+    return view.area(next(s for s in view.screens if s.key == key)).center()
+
+
+pause(0.3)
+second, third = (host.id, "D2"), key
+view.select(())
+for name in (second, third):
+    mouse("press", middle(name), keys=Qt.ControlModifier)
+    mouse("release", middle(name), keys=Qt.ControlModifier)
+check("Ctrl+click selects several", view.selected == {second, third})
+before = {s.key: (s.x, s.y) for s in host.screens}
+start = middle(third)
+mouse("press", start)
+mouse("move", start + QPointF(20, 60))
+mouse("release", start + QPointF(20, 60))
+after = {s.key: (s.x, s.y) for s in host.screens}
+steps = {(after[name][0] - before[name][0], after[name][1] - before[name][1]) for name in (second, third)}
+check("they move together", len(steps) == 1 and steps != {(0, 0)} and after[host.id, "D1"] == before[host.id, "D1"])
+pause(0.3)
+mouse("press", QPointF(3, 3))
+check("a click on nothing selects nothing", not view.selected)
+mouse("move", QPointF(view.width() - 4, view.height() - 4))
+check("dragging over empty space selects what it touches", len(view.selected) == 3)
+shot("select", window)
+mouse("release", QPointF(view.width() - 4, view.height() - 4))
+view.select(())
+window.board.tidy.click()
+
+# Speed
+slider = window.board.findChild(SpeedSlider)
+slider.setValue(20)
+check("the speed of a client is set and saved", pointer.speeds[client_id] == 2
+      and Options(HOME / "host")["speeds"] == {client_id: 20})
+slider.setValue(10)
+
+# The pointer of the client
+session.IDLE = 0.4
+pointer.on_move((edge, 700), (edge + 5, 700))
+check("the client shows its pointer when it is there", wait(lambda: joined.is_here) and not other.cover.isVisible())
+pointer.come_home()
+check("and hides it when it isn't", wait(lambda: other.cover.isVisible(), 1))
+session.cursor = lambda: (720, 610)
+check("its own mouse brings it back", wait(lambda: not other.cover.isVisible(), 1))
+check("until that is quiet again", wait(lambda: other.cover.isVisible(), 2))
+sent.clear()
+other.cover.pressed.emit("left")
+check("a click there still gets through", not other.cover.isVisible() and [event[4] for event in sent] in ([2], [8]))
+
 # Other resolution on the client
 wanted[client_id] = (("1", 0, 0, 3840, 2160, True), ("2", -1080, 0, 1080, 1920, False))
 joined.check_monitors()
@@ -177,6 +236,7 @@ check("the client comes back by itself", wait(lambda: joined.connected and len(h
 port = host.port
 window.close()
 check("the client waits for the host", wait(lambda: not joined.connected and other.pages.currentWidget() is page))
+check("without a host it shows its pointer", not other.cover.isVisible())
 shot("waiting-dark", other)
 window = start_host(options, port)
 host = window.session

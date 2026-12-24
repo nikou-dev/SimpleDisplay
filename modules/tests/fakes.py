@@ -131,6 +131,7 @@ session.monitors = fake_monitors
 monitors.take_picture = fake_picture
 session.is_locked = lambda: False
 session.cursor = lambda: (700, 600)
+session.is_button_down = lambda: False
 link.LISTEN = QHostAddress.LocalHost
 discovery.PORT = 20000 + os.getpid() % 40000  # so tests at the same time do not find each other
 discovery.networks = lambda: [("test", "127.0.0.1", QHostAddress("127.0.0.1"))]

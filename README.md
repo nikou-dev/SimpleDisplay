@@ -5,6 +5,8 @@
 One mouse and keyboard for up to 10 Windows PCs (10 or 11). Move the pointer over the edge of a screen, and it goes
 on to the next PC.
 
+![Hosting, joining, arranging the screens and moving between the PCs](docs/showcase.gif)
+
 ## Install it
 
 Run `SimpleDisplay-Setup.exe` on every PC. It needs no Python, and it lets SimpleDisplay through Windows Firewall.
@@ -30,12 +32,16 @@ Let Python through Windows Firewall when it asks. Otherwise the other PCs can't 
 | ----------- | ------------ |
 | Drag a screen | It goes where you put it |
 | Drag with Ctrl | It snaps when an edge is really close to the edge of another screen |
+| Drag over empty space, or Ctrl+click screens | Selects several. Drag one of them to move them all |
 | Esc while dragging | It goes back |
+| The slider below a PC | How fast the pointer is there, from 0.2 to 3 times. Double-click for normal |
 | Line up screens | All PCs next to each other again |
 | Pause | The PCs stay connected, but the pointer stays on the host |
 
 - The pointer also crosses a gap: it goes to the next screen that is level with it.
 - The keyboard types on the PC where the pointer is.
+- A client hides its pointer while the pointer is on another PC. Its own mouse brings it back until that is still for
+  3 seconds.
 - While a mouse button is down, the pointer stays on its PC.
 - Text you copy on one PC can be pasted on the others. What password managers mark as secret stays where it is.
 - The small pictures of the screens are only made while a window of SimpleDisplay shows them. Every connected PC can
@@ -56,3 +62,4 @@ Let Python through Windows Firewall when it asks. Otherwise the other PCs can't 
 
 - `python -m modules.tests.test_layout`, `test_app` and `test_crowd` (the same way) don't touch your mouse or keyboard.
 - `python -m modules.tests.try_pointer` tries the real hooks. It moves the pointer for about two seconds.
+- `python -m modules.tests.showcase` makes the picture at the top again. It needs [ffmpeg](https://ffmpeg.org).

@@ -38,6 +38,7 @@ class Window(QWidget):
         self.resize(1120, 740)
         self.restoreGeometry(QByteArray.fromBase64(options["window"].encode()))
         self.cover = Cover()
+        self.cover.pressed.connect(self.pass_click)
 
         self.pages = QStackedWidget()
         self.start_page = StartPage()
@@ -94,11 +95,12 @@ class Window(QWidget):
         self.end_session()
         self.options.save(role="host")
         session = self.session = self.make_hosting(self.options, self)
-        self.board = BoardPage(session.id, session.port, self.options["code"])
+        self.board = BoardPage(session.id, session.port, self.options["code"], self.options["speeds"])
+        self.board.speed.connect(session.set_speed)
         self.board.renew.connect(self.renew_code)
         self.board.line_up.connect(session.line_up)
         self.board.disconnect_pc.connect(session.host.disconnect_pc)
-        self.board.map.moved.connect(session.move_screen)
+        self.board.map.moved.connect(session.move_screens)
         session.parked.connect(self.hide_pointer)
         session.left.connect(lambda name: self.show_state(f"Lost {name}"))
         self.show_session()
@@ -113,6 +115,7 @@ class Window(QWidget):
         self.join_page.join.connect(self.try_to_join)
         session.finder.changed.connect(lambda: self.join_page.show_hosts(session.finder.found))
         session.status.connect(self.show_status)
+        session.parked.connect(self.hide_pointer)
         self.board = BoardPage(session.id)
         self.pages.addWidget(self.board)
         self.show_session()
@@ -194,9 +197,16 @@ class Window(QWidget):
 
     def hide_pointer(self, hidden):
         if hidden:
-            self.cover.put(*self.session.windows.parked)
+            self.cover.put(*(self.session.windows.parked if self.is_host else self.session.last))
         else:
             self.cover.hide()
+
+    def pass_click(self, button):
+        """A client only: the host keeps its clicks away from here."""
+        if self.session and not self.is_host:
+            self.session.show_for_click()
+            if button:
+                self.session.hands.press_again(button)
 
     # What it shows
 

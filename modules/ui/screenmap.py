@@ -4,10 +4,11 @@ from PySide6.QtGui import (QBrush, QColor, QFont, QFontMetricsF, QImageReader, Q
                            QPen, QPolygonF)
 from PySide6.QtWidgets import QWidget
 
-from modules.core.layout import settle, snap
+from modules.core.layout import settle, shifted, snap
 from modules.ui.theme import color, pc_color
 
 SNAP = 9  # how close edges have to be, in pixels of the window
+CLICK = 4  # a press that moves less is a click, in pixels of the window
 WIDEST = 330  # a screen, in pixels of the window
 FILL = 0.7  # how much of the map the screens may take, so there is room to drag them
 GRID = 26
@@ -30,7 +31,7 @@ def read_picture(data):
 
 
 class ScreenMap(QWidget):
-    moved = Signal(object, int, int)  # (PC, screen), and its new place on the layout
+    moved = Signal(object)  # {(PC, screen): its new place on the layout}
 
     def __init__(self, editable=False):
         super().__init__()
@@ -48,9 +49,14 @@ class ScreenMap(QWidget):
         self.animation.setStartValue(0.0)
         self.animation.setEndValue(1.0)
         self.animation.valueChanged.connect(self.step)
-        self.drag = None  # the screen as it was
-        self.now = None  # the screen where it is dragged to
-        self.grip = self.mouse = QPointF()
+        self.selected = set()
+        self.drag = []  # the screens as they were
+        self.now = []  # where they are dragged to
+        self.landing = []  # where they go when they are dropped there
+        self.press = self.mouse = QPointF()  # in the window
+        self.grip = QPointF()  # the press, on the layout
+        self.far = False  # whether it is more than a click
+        self.band = None  # what is pressed on empty space: the selection before
         self.lines = []
 
     # What it shows
@@ -62,7 +68,8 @@ class ScreenMap(QWidget):
         self.pictures = {key: picture for key, picture in self.pictures.items() if key in there}
         if self.active not in there:
             self.active = self.place = None
-        if self.drag and self.drag.key not in there:
+        self.selected &= there
+        if any(screen.key not in there for screen in self.drag):
             self.stop_drag()
         if not self.drag:
             self.fit(True)
@@ -89,7 +96,7 @@ class ScreenMap(QWidget):
             return
         left, top = min(screen.x for screen in self.screens), min(screen.y for screen in self.screens)
         right, bottom = max(screen.right for screen in self.screens), max(screen.bottom for screen in self.screens)
-        scale = min(self.width() * FILL / (right - left), (self.height() - 40) * FILL / (bottom - top),
+        scale = min(self.width() * FILL / (right - left), (self.height() - 56) * FILL / (bottom - top),
                     WIDEST / max(screen.width for screen in self.screens))
         self.target = scale, (left + right) / 2, (top + bottom) / 2
         self.animation.stop()
@@ -105,7 +112,7 @@ class ScreenMap(QWidget):
             self.update()
 
     def middle(self):
-        return QPointF(self.width() / 2, self.height() / 2 - (12 if self.editable else 0))
+        return QPointF(self.width() / 2, self.height() / 2 - (18 if self.editable else 0))
 
     def area(self, screen):
         scale, x, y = self.view
@@ -126,59 +133,97 @@ class ScreenMap(QWidget):
         return next((screen for screen in reversed(self.screens) if self.area(screen).contains(point)), None)
 
     def others(self):
-        return [screen for screen in self.screens if screen.key != self.drag.key]
+        keys = {screen.key for screen in self.drag}
+        return [screen for screen in self.screens if screen.key not in keys]
 
     def mousePressEvent(self, event):
-        screen = self.screen_at(event.position()) if self.editable and event.button() == Qt.LeftButton else None
-        if screen:
-            self.animation.stop()
-            self.drag = self.now = screen
-            self.grip = self.on_layout(event.position()) - QPointF(screen.x, screen.y)
-            self.mouse = event.position()
-            self.setCursor(Qt.ClosedHandCursor)
-            self.update()
+        if not self.editable or event.button() != Qt.LeftButton or not self.view:
+            return
+        adding = bool(event.modifiers() & (Qt.ControlModifier | Qt.ShiftModifier))
+        self.press = self.mouse = event.position()
+        self.far = False
+        screen = self.screen_at(self.press)
+        if not screen:
+            self.band = set(self.selected) if adding else set()
+            self.select(self.band)
+            return
+        self.animation.stop()
+        if screen.key not in self.selected and not adding:
+            self.select({screen.key})
+        keys = self.selected if screen.key in self.selected else {screen.key}
+        self.drag = self.now = self.landing = [other for other in self.screens if other.key in keys]
+        self.grip = self.on_layout(self.press)
+        self.setCursor(Qt.ClosedHandCursor)
 
     def mouseMoveEvent(self, event):
-        if self.drag:
+        if self.drag or self.band is not None:
             self.mouse = QPointF(min(max(event.position().x(), 0), self.width()),
                                  min(max(event.position().y(), 0), self.height()))
-            self.follow(bool(event.modifiers() & Qt.ControlModifier))
+            self.far = self.far or (self.mouse - self.press).manhattanLength() >= CLICK
+            if self.drag and self.far:
+                self.follow(bool(event.modifiers() & Qt.ControlModifier))
+            elif self.far:
+                area = QRectF(self.press, self.mouse).normalized()
+                self.select(self.band | {screen.key for screen in self.screens if self.area(screen).intersects(area)})
         elif self.editable:
             self.setCursor(Qt.OpenHandCursor if self.screen_at(event.position()) else Qt.ArrowCursor)
 
+    def select(self, keys):
+        self.selected = set(keys)
+        self.update()
+
     def follow(self, snapping):
-        place = self.on_layout(self.mouse) - self.grip
-        self.now, self.lines = self.drag.at(place.x(), place.y()), []
+        way = self.on_layout(self.mouse) - self.grip
+        self.now, self.lines = shifted(self.drag, round(way.x()), round(way.y())), []
         if snapping:
             self.now, self.lines = snap(self.now, self.others(), SNAP / self.view[0])
+        self.landing = settle(self.now, self.others())
         self.update()
 
     def mouseReleaseEvent(self, event):
-        if self.drag and event.button() == Qt.LeftButton:
-            before, after = self.drag, settle(self.now, self.others())
+        if event.button() != Qt.LeftButton:
+            return
+        if self.drag:
+            before, after, far = self.drag, self.landing, self.far
             self.stop_drag()
-            if (after.x, after.y) != (before.x, before.y):
-                self.screens = [after if screen.key == after.key else screen for screen in self.screens]
-                self.moved.emit(after.key, after.x, after.y)
+            if far and after != before:
+                places = {screen.key: screen for screen in after}
+                self.screens = [places.get(screen.key, screen) for screen in self.screens]
+                self.moved.emit({screen.key: (screen.x, screen.y) for screen in after})
+            elif not far:
+                self.click(event)
             self.fit(True)
-            self.mouseMoveEvent(event)
+        self.band = None
+        self.update()
+        self.mouseMoveEvent(event)
+
+    def click(self, event):
+        key = self.screen_at(self.press).key
+        if event.modifiers() & (Qt.ControlModifier | Qt.ShiftModifier):
+            self.select(self.selected ^ {key})
+        else:
+            self.select({key})
 
     def stop_drag(self):
-        self.drag = self.now = None
+        self.drag = self.now = self.landing = []
         self.lines = []
         self.unsetCursor()
         self.update()
 
     def keyPressEvent(self, event):
-        if self.drag and event.key() == Qt.Key_Control:
+        if self.drag and self.far and event.key() == Qt.Key_Control:
             self.follow(True)
-        elif self.drag and event.key() == Qt.Key_Escape:
-            self.stop_drag()
+        elif event.key() == Qt.Key_Escape:
+            if self.drag:
+                self.stop_drag()
+            else:
+                self.band = None
+                self.select(())
         else:
             super().keyPressEvent(event)
 
     def keyReleaseEvent(self, event):
-        if self.drag and event.key() == Qt.Key_Control:
+        if self.drag and self.far and event.key() == Qt.Key_Control:
             self.follow(False)
         else:
             super().keyReleaseEvent(event)
@@ -210,19 +255,27 @@ class ScreenMap(QWidget):
                 self.paint_drag(painter)
             elif self.place and self.active:
                 self.paint_pointer(painter)
+            if self.band is not None and self.far:
+                edge = color("accent")
+                painter.setPen(QPen(edge, 1.2))
+                edge.setAlphaF(0.12)
+                painter.setBrush(edge)
+                painter.drawRect(QRectF(self.press, self.mouse).normalized())
         if self.editable:
             painter.setPen(color("faint text"))
             painter.drawText(self.rect().adjusted(12, 0, -12, -14), Qt.AlignHCenter | Qt.AlignBottom,
-                             "Drag a screen to move it. Hold Ctrl to snap it to the edges of others.")
+                             "Drag screens to move them. Hold Ctrl to snap them to the edges of others.\n"
+                             "To select several, drag over empty space or Ctrl+click them.")
 
     def paint_drag(self, painter):
-        landing = settle(self.now, self.others())
-        if landing != self.now:  # it lies on another screen, so show where it will go
+        if self.landing != self.now:  # it lies on another screen, so show where it will go
             painter.setPen(QPen(color("accent"), 1.6, Qt.DashLine))
             painter.setBrush(Qt.NoBrush)
-            painter.drawRoundedRect(self.area(landing).adjusted(1.5, 1.5, -1.5, -1.5), ROUND, ROUND)
+            for screen in self.landing:
+                painter.drawRoundedRect(self.area(screen).adjusted(1.5, 1.5, -1.5, -1.5), ROUND, ROUND)
             painter.setOpacity(0.72)
-        self.paint_screen(painter, self.now, True)
+        for screen in self.now:
+            self.paint_screen(painter, screen, True)
         painter.setOpacity(1)
         scale, x, y = self.view
         middle = self.middle()
@@ -254,6 +307,12 @@ class ScreenMap(QWidget):
         painter.setBrush(Qt.NoBrush)
         painter.setPen(QPen(color("lit") if lit else own, 2.6 if lit else 1.6))
         painter.drawPath(shape)
+        if screen.key in self.selected and not dragged:
+            chosen = color("icon")
+            painter.setPen(QPen(chosen, 1.8))
+            chosen.setAlphaF(0.16)
+            painter.setBrush(chosen)
+            painter.drawRoundedRect(area.adjusted(3, 3, -3, -3), ROUND - 2, ROUND - 2)
         self.paint_caption(painter, screen, area, own)
 
     def paint_caption(self, painter, screen, area, own):

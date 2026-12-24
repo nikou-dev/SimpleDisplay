@@ -3,6 +3,7 @@
 Every function that starts with "on_" says whether Windows should forget about the event, because it was for
 another PC or because the pointer was put somewhere else.
 """
+import math
 import threading
 import time
 
@@ -22,6 +23,8 @@ class Pointer:
         self.left_at = None  # where it left this PC
         self.held = {}  # each key and button that is down: the PC that knows about it, and since when
         self.paused = False
+        self.speeds = {}  # of the pointer on each PC; 1 is like at home
+        self.rest = [0.0, 0.0]  # the part of a pixel that is still to go
 
     # From the app
 
@@ -67,6 +70,11 @@ class Pointer:
             return not self.paused and self.move_home(old, new)
 
     def move_away(self, dx, dy):
+        speed = self.speeds.get(self.away.pc, 1)
+        for i, step in enumerate((dx, dy)):
+            self.rest[i] += step * speed
+        dx, dy = (math.trunc(rest) for rest in self.rest)
+        self.rest = [self.rest[0] - dx, self.rest[1] - dy]
         screen, x, y = travel(self.screens, self.away, self.x + dx, self.y + dy, self.only_pc())
         if screen.pc == self.home:
             self.say(self.away.pc, {"type": "leave"})
@@ -97,6 +105,7 @@ class Pointer:
             if self.away:
                 self.say(self.away.pc, {"type": "leave"})
             self.say(screen.pc, {"type": "enter"})
+            self.rest = [0.0, 0.0]
         self.away, self.x, self.y = screen, x, y
         x, y = screen.real(x, y)
         self.say(screen.pc, {"type": "move", "x": x, "y": y})

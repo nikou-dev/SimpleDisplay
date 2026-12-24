@@ -2,7 +2,7 @@
 import random
 import sys
 
-from modules.core.layout import Screen, arrange, settle, snap, travel
+from modules.core.layout import Screen, arrange, settle as settle_group, snap as snap_group, travel
 from modules.core.pointer import REPEAT, Pointer
 
 failed = 0
@@ -16,6 +16,15 @@ def check(name, fine):
 
 def screen(pc, x, y, width=1920, height=1080, id="1", left=0, top=0):
     return Screen(pc, id, id, left, top, width, height, True, x, y)
+
+
+def snap(moving, others, reach):
+    group, lines = snap_group([moving], others, reach)
+    return group[0], lines
+
+
+def settle(moving, others):
+    return settle_group([moving], others)[0]
 
 
 # Moving over the layout
@@ -56,6 +65,14 @@ for _ in range(60):
         good &= not any(new.overlaps(other) for other in done)
         done.append(new)
 check("never leaves two on each other", good)
+
+# Several at once
+pair = [screen("b", 1931, 12), screen("c", 3851, 12)]
+check("a group snaps together", snap_group(pair, [a], 20)[0] == [screen("b", 1920, 0), screen("c", 3840, 0)])
+check("also with the edge of the last one", snap_group([screen("b", -3851, 4), screen("c", -1931, 4)], [a], 20)[0]
+      == [screen("b", -3840, 0), screen("c", -1920, 0)])
+moved = settle_group([screen("b", 1500, 100), screen("c", 3420, 100)], [a])
+check("a group moves off together", moved == [screen("b", 1920, 100), screen("c", 3840, 100)])
 
 places = {}
 two = [screen("a", 0, 0), Screen("a", "2", "2", -1920, 0, 1920, 1080), Screen("b", "1", "1", 0, 0, 1280, 720)]
@@ -134,6 +151,19 @@ pointer.on_move((1919, 500), (1922, 500))
 check("a key that got lost doesn't stay behind", pointer.on_key(0x5B, 0x5B, True, True))
 pointer.forget()
 check("the lock screen gets the pointer back", pointer.away is None and not pointer.held)
+
+# Speed
+pointer.set_screens([a, b])
+pointer.speeds = {"b": 0.5}
+pointer.on_move((1919, 500), (1922, 500))
+new()
+for _ in range(5):
+    pointer.on_move((960, 540), (961, 540))
+check("half as fast, without losing parts of pixels", pointer.x == 1924)
+pointer.speeds = {"b": 2}
+pointer.on_move((960, 540), (970, 545))
+check("twice as fast", pointer.x in (1944, 1945) and pointer.y == 510)
+pointer.come_home()
 
 # The host with two screens that are the other way around on the layout
 left, right = Screen("a", "1", "1", 0, 0, 1000, 1000, True, 1000, 0), Screen("a", "2", "2", 1000, 0, 1000, 1000, False, 0, 0)

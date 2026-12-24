@@ -14,6 +14,7 @@ DEFAULTS = {"theme": "System",
             "code": "",  # what a PC has to know to join this one
             "clipboard": True, "pictures": True,  # what this PC shares
             "host": {},  # the one this PC joined: name, address, port, digest, key
+            "speeds": {},  # of the pointer on each PC that joined, in tenths
             "places": {},  # where the screens of each PC are on the layout
             "window": ""}  # its size and place
 
@@ -31,6 +32,9 @@ def good_places(places):
             for pc, screens in places.items() if isinstance(screens, dict)}
 
 
+SPEEDS = 2, 30  # tenths; 10 is as fast as on the host
+
+
 class Options(dict):
     def __init__(self, folder=FOLDER):
         super().__init__(DEFAULTS)
@@ -43,6 +47,8 @@ class Options(dict):
         if isinstance(saved, dict):
             self.update({name: saved[name] for name, default in DEFAULTS.items()
                          if type(saved.get(name)) is type(default)})
+        self["speeds"] = {pc: max(SPEEDS[0], min(speed, SPEEDS[1])) for pc, speed in self["speeds"].items()
+                          if type(speed) is int}
         self["places"] = good_places(self["places"])
         if self["theme"] not in THEMES:
             self["theme"] = "System"
